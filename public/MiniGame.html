@@ -1,0 +1,860 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Maze Game</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/nipplejs/0.9.0/nipplejs.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+            background: #000;
+            cursor: crosshair;
+        }
+
+        #hud {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-weight: bold;
+            z-index: 1000;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px;
+            border-radius: 5px;
+        }
+
+        #coin-counter {
+            position: fixed;
+            top: 10px;
+            right: 10px;
+            color: gold;
+            font-weight: bold;
+            font-size: 20px;
+            z-index: 1000;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px;
+            border-radius: 5px;
+        }
+
+        #instructions {
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            color: white;
+            font-weight: bold;
+            z-index: 1000;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border-radius: 5px;
+        }
+
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 1000;
+            pointer-events: none;
+        }
+
+        .crosshair-line {
+            position: absolute;
+            background: white;
+            opacity: 0.8;
+        }
+
+        .crosshair-horizontal {
+            width: 20px;
+            height: 2px;
+            left: -10px;
+            top: -1px;
+        }
+
+        .crosshair-vertical {
+            width: 2px;
+            height: 20px;
+            left: -1px;
+            top: -10px;
+        }
+
+        .crosshair-center {
+            width: 4px;
+            height: 4px;
+            left: -2px;
+            top: -2px;
+            border-radius: 2px;
+        }
+
+        #joystick-zone {
+            position: fixed;
+            bottom: 50px;
+            left: 50px;
+            width: 120px;
+            height: 120px;
+            z-index: 1000;
+            display: none;
+        }
+
+        #minimap {
+            position: fixed;
+            top: 80px;
+            left: 10px;
+            width: 180px;
+            height: 180px;
+            background: rgba(0, 0, 0, 0.8);
+            border: 2px solid white;
+            border-radius: 5px;
+            z-index: 1000;
+            padding: 5px;
+        }
+
+        #minimap-canvas {
+            width: 100%;
+            height: 100%;
+            border-radius: 3px;
+        }
+
+        #canvas-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #notification {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 0, 0, 0.9);
+            color: white;
+            padding: 20px;
+            border-radius: 10px;
+            font-size: 18px;
+            font-weight: bold;
+            z-index: 2000;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="hud">Koordinat: X: 0.00 Y: 0.00 Z: 0.00</div>
+
+    <div id="coin-counter">Koin: 0/5</div>
+
+    <div id="instructions"></div>
+
+    <div id="notification">Kumpulkan 5 koin terlebih dahulu!</div>
+
+    
+    <div id="crosshair">
+        <div class="crosshair-line crosshair-horizontal"></div>
+        <div class="crosshair-line crosshair-vertical"></div>
+        <div class="crosshair-line crosshair-center"></div>
+    </div>
+
+    
+    <div id="joystick-zone"></div>
+
+    <div id="minimap">
+        <canvas id="minimap-canvas"></canvas>
+    </div>
+
+
+    <div id="canvas-container"></div>
+
+    <script>
+        // Three.js Setup
+        let scene, camera, renderer, controls;
+        let raycaster, mouse;
+        const isMobile = 'ontouchstart' in window;
+        let walls = [];
+        let coins = [];
+        let door;
+        let coinsCollected = 0;
+        let minimapCanvas, minimapCtx;
+
+        let gameState = {
+            isMobile: isMobile,
+            gameActive: true,
+            loadingComplete: false,
+            moveVector: new THREE.Vector3(),
+            touchLook: {
+                active: false,
+                id: -1,
+                lastX: 0,
+                lastY: 0,
+                startX: 0,
+                startY: 0,
+                startTime: 0,
+            },
+        };
+
+        // Maze layout (1 = wall, 0 = path, C = coin, D = door)
+        const mazeLayout = [
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,1],
+            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+            [1, 0, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1],
+            [1, 0, 0, 1, 'C', 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1],
+            [1, 0, 'C', 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1,],
+            [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1],
+            [1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1],
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1],
+            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+            [1, 1, 1, 1, 0, 0, 1, 1, 1, 'C', 1, 1, 1, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 0, 'C', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'C', 0, 0, 1, 'D', 1],
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        ];
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87ceeb);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.rotation.order = 'YXZ';
+            camera.position.set(10, 1.6, 10); // Start position
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            if (!isMobile) {
+                controls = new THREE.PointerLockControls(camera, document.body);
+                scene.add(controls.getObject());
+            } else {
+                controls = { getObject: () => camera };
+            }
+
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+
+            setupLighting();
+            createMaze();
+            setupMinimap();
+            setupEventListeners();
+            animate();
+        }
+
+        function setupLighting() {
+            // Ambient light lebih terang
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.7);
+            scene.add(ambientLight);
+
+            // Directional light lebih terang dan lebih tinggi
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 1.5);
+            directionalLight.position.set(0, 30, 0); // Lebih tinggi
+            directionalLight.castShadow = true;
+            directionalLight.shadow.mapSize.width = 2048;
+            directionalLight.shadow.mapSize.height = 2048;
+            directionalLight.shadow.camera.near = 0.1;
+            directionalLight.shadow.camera.far = 50;
+            directionalLight.shadow.camera.left = -20;
+            directionalLight.shadow.camera.right = 20;
+            directionalLight.shadow.camera.top = 20;
+            directionalLight.shadow.camera.bottom = -20;
+            scene.add(directionalLight);
+        }
+
+        function createMaze() {
+            const textureLoader = new THREE.TextureLoader();
+
+            // Load textures
+            const wallTexture = textureLoader.load('assets/wall.jpg', 
+                undefined, 
+                undefined, 
+                () => {
+                    console.warn('Failed to load wall texture, using default material');
+                }
+            );
+            
+            const coinTexture = textureLoader.load('assets/Coin.png',
+                undefined,
+                undefined,
+                () => {
+                    console.warn('Failed to load coin texture, using default material');
+                }
+            );
+
+            const doorTexture = textureLoader.load('assets/door.png',
+                undefined,
+                undefined,
+                () => {
+                    console.warn('Failed to load door texture, using default material');
+                }
+            );
+
+            // Wall material
+            const wallMaterial = new THREE.MeshLambertMaterial({ 
+                map: wallTexture,
+                color: 0xcccccc
+            });
+
+            // Floor with texture
+            const groundTexture = textureLoader.load('assets/ground.jpg',
+                undefined,
+                undefined,
+                () => {
+                    console.warn('Failed to load ground texture, using default color');
+                }
+            );
+            groundTexture.wrapS = THREE.RepeatWrapping;
+            groundTexture.wrapT = THREE.RepeatWrapping;
+            groundTexture.repeat.set(mazeLayout[0].length, mazeLayout.length);
+
+            const floorGeometry = new THREE.PlaneGeometry(mazeLayout[0].length * 3, mazeLayout.length * 3);
+            const floorMaterial = new THREE.MeshLambertMaterial({ map: groundTexture });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Roof with texture
+            const roofTexture = textureLoader.load('assets/roof.jpg',
+                undefined,
+                undefined,
+                () => {
+                    console.warn('Failed to load roof texture, using default color');
+                }
+            );
+            roofTexture.wrapS = THREE.RepeatWrapping;
+            roofTexture.wrapT = THREE.RepeatWrapping;
+            roofTexture.repeat.set(mazeLayout[0].length, mazeLayout.length);
+
+            const roofGeometry = new THREE.PlaneGeometry(mazeLayout[0].length * 3, mazeLayout.length * 3);
+            const roofMaterial = new THREE.MeshLambertMaterial({ map: roofTexture, side: THREE.DoubleSide });
+            const roof = new THREE.Mesh(roofGeometry, roofMaterial);
+            roof.rotation.x = Math.PI / 2;
+            // Letak roof di atas maze, misal y = 4 (lebih tinggi dari wall)
+            roof.position.y = 3;
+            scene.add(roof);
+
+            // Create maze elements
+            for (let row = 0; row < mazeLayout.length; row++) {
+                for (let col = 0; col < mazeLayout[row].length; col++) {
+                    const x = col * 2 - mazeLayout[0].length + 1;
+                    const z = row * 2 - mazeLayout.length + 1;
+
+                    if (mazeLayout[row][col] === 1) {
+                        // Wall
+                        const wallGeometry = new THREE.BoxGeometry(2, 3, 2);
+                        const wall = new THREE.Mesh(wallGeometry, wallMaterial);
+                        wall.position.set(x, 1.5, z);
+                        wall.castShadow = true;
+                        wall.receiveShadow = true;
+                        scene.add(wall);
+                        walls.push(wall);
+                    } else if (mazeLayout[row][col] === 'C') {
+                        // Coin (3D: Cylinder with texture on faces)
+                        const coinRadius = 0.25;
+                        const coinHeight = 0.08;
+                        const coinGeometry = new THREE.CylinderGeometry(coinRadius, coinRadius, coinHeight, 32);
+                        // Side material: gold color, faces: coin texture
+                        const coinMaterials = [
+                            new THREE.MeshLambertMaterial({ map: coinTexture, transparent: true, color: 0xffff00 }), // top
+                            new THREE.MeshLambertMaterial({ color: 0xffd700 }), // side
+                            new THREE.MeshLambertMaterial({ map: coinTexture, transparent: true, color: 0xffff00 })  // bottom
+                        ];
+                        // Cylinder uses: [side, top, bottom] order for multi-material
+                        const coin = new THREE.Mesh(
+                            coinGeometry,
+                            [
+                                coinMaterials[1], // side
+                                coinMaterials[0], // top
+                                coinMaterials[2]  // bottom
+                            ]
+                        );
+                        coin.position.set(x, 1, z);
+                        coin.rotation.x = Math.PI / 2; // Stand up
+                        coin.userData = { type: 'coin', collected: false };
+                        scene.add(coin);
+                        coins.push(coin);
+                    } else if (mazeLayout[row][col] === 'D') {
+                        // Door (3D: Thin box with texture on front/back)
+                        const doorWidth = 1.5;
+                        const doorHeight = 2.5;
+                        const doorDepth = 0.15;
+                        const doorGeometry = new THREE.BoxGeometry(doorWidth, doorHeight, doorDepth);
+                        // Materials: [right, left, top, bottom, front, back]
+                        const doorMaterials = [
+                            new THREE.MeshLambertMaterial({ color: 0x888888 }), // right
+                            new THREE.MeshLambertMaterial({ color: 0x888888 }), // left
+                            new THREE.MeshLambertMaterial({ color: 0x888888 }), // top
+                            new THREE.MeshLambertMaterial({ color: 0x888888 }), // bottom
+                            new THREE.MeshLambertMaterial({ map: doorTexture, transparent: true }), // front
+                            new THREE.MeshLambertMaterial({ map: doorTexture, transparent: true })  // back
+                        ];
+                        door = new THREE.Mesh(doorGeometry, doorMaterials);
+                        door.position.set(x, doorHeight / 2, z);
+                        door.userData = { type: 'door' };
+                        scene.add(door);
+                    }
+                }
+            }
+        }
+
+        function setupMinimap() {
+            minimapCanvas = document.getElementById('minimap-canvas');
+            minimapCtx = minimapCanvas.getContext('2d');
+
+            minimapCanvas.width = 170;
+            minimapCanvas.height = 170;
+
+            drawMinimap();
+        }
+
+        function drawMinimap() {
+            const cellSize = 170 / Math.max(mazeLayout.length, mazeLayout[0].length);
+
+            minimapCtx.clearRect(0, 0, minimapCanvas.width, minimapCanvas.height);
+
+            // Draw maze structure
+            for (let row = 0; row < mazeLayout.length; row++) {
+                for (let col = 0; col < mazeLayout[row].length; col++) {
+                    const x = col * cellSize;
+                    const y = row * cellSize;
+
+                    if (mazeLayout[row][col] === 1) {
+                        // Wall - dark gray
+                        minimapCtx.fillStyle = '#333333';
+                        minimapCtx.fillRect(x, y, cellSize, cellSize);
+                    } else if (mazeLayout[row][col] === 0) {
+                        // Path - light gray
+                        minimapCtx.fillStyle = '#cccccc';
+                        minimapCtx.fillRect(x, y, cellSize, cellSize);
+                    } else if (mazeLayout[row][col] === 'C') {
+                        // Coin area - light gray background
+                        minimapCtx.fillStyle = '#cccccc';
+                        minimapCtx.fillRect(x, y, cellSize, cellSize);
+                    } else if (mazeLayout[row][col] === 'D') {
+                        // Door - green
+                        minimapCtx.fillStyle = '#00ff00';
+                        minimapCtx.fillRect(x, y, cellSize, cellSize);
+                    }
+                }
+            }
+
+            // Draw coins that haven't been collected
+            coins.forEach(coin => {
+                if (!coin.userData.collected) {
+                    const worldX = coin.position.x;
+                    const worldZ = coin.position.z;
+
+                    // Convert world coordinates to maze grid coordinates
+                    const mazeX = Math.round((worldX + mazeLayout[0].length - 1) / 2);
+                    const mazeZ = Math.round((worldZ + mazeLayout.length - 1) / 2);
+
+                    const canvasX = mazeX * cellSize + cellSize/2;
+                    const canvasY = mazeZ * cellSize + cellSize/2;
+
+                    // Draw coin as yellow circle
+                    minimapCtx.fillStyle = '#ffff00';
+                    minimapCtx.beginPath();
+                    minimapCtx.arc(canvasX, canvasY, cellSize/4, 0, 2 * Math.PI);
+                    minimapCtx.fill();
+                }
+            });
+
+            updatePlayerPosition();
+        }
+
+        function updatePlayerPosition() {
+            if (!controls) return;
+
+            const playerPos = controls.getObject().position;
+            const cellSize = 170 / Math.max(mazeLayout.length, mazeLayout[0].length);
+
+            // Convert world coordinates to maze grid coordinates
+            const mazeX = Math.round((playerPos.x + mazeLayout[0].length - 1) / 2);
+            const mazeZ = Math.round((playerPos.z + mazeLayout.length - 1) / 2);
+
+            const canvasX = mazeX * cellSize + cellSize/2;
+            const canvasY = mazeZ * cellSize + cellSize/2;
+
+            // Draw player as red circle
+            minimapCtx.fillStyle = '#ff0000';
+            minimapCtx.beginPath();
+            minimapCtx.arc(canvasX, canvasY, cellSize/3, 0, 2 * Math.PI);
+            minimapCtx.fill();
+
+            // Draw player direction indicator
+            const direction = new THREE.Vector3();
+            controls.getObject().getWorldDirection(direction);
+
+            const endX = canvasX + direction.x * cellSize/2;
+            const endY = canvasY + direction.z * cellSize/2;
+
+            minimapCtx.strokeStyle = '#ffffff';
+            minimapCtx.lineWidth = 2;
+            minimapCtx.beginPath();
+            minimapCtx.moveTo(canvasX, canvasY);
+            minimapCtx.lineTo(endX, endY);
+            minimapCtx.stroke();
+        }
+
+        function checkCollisions(newPosition) {
+            const playerBox = new THREE.Box3().setFromCenterAndSize(
+                newPosition,
+                new THREE.Vector3(0.4, 1.8, 0.4)
+            );
+
+            for (let wall of walls) {
+                const wallBox = new THREE.Box3().setFromObject(wall);
+                if (playerBox.intersectsBox(wallBox)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function checkCoinCollection() {
+            const playerPos = controls.getObject().position;
+            
+            coins.forEach(coin => {
+                if (!coin.userData.collected) {
+                    const distance = playerPos.distanceTo(coin.position);
+                    if (distance < 1) {
+                        coin.userData.collected = true;
+                        scene.remove(coin);
+                        coinsCollected++;
+                        updateCoinCounter();
+                        drawMinimap();
+                    }
+                }
+            });
+        }
+
+        function checkDoorInteraction() {
+            if (!door) return;
+            
+            const playerPos = controls.getObject().position;
+            const distance = playerPos.distanceTo(door.position);
+            
+            if (distance < 2) {
+                if (coinsCollected >= 5) {
+                    // Player has collected all coins, redirect to index1.html
+                    window.location.href = 'index1.html';
+                } else {
+                    // Show notification and refresh
+                    showNotification();
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 2000);
+                }
+            }
+        }
+
+        function updateCoinCounter() {
+            document.getElementById('coin-counter').innerText = `Koin: ${coinsCollected}/5`;
+        }
+
+        function showNotification() {
+            const notification = document.getElementById('notification');
+            notification.style.display = 'block';
+            setTimeout(() => {
+                notification.style.display = 'none';
+            }, 2000);
+        }
+
+        function setupEventListeners() {
+            window.addEventListener('resize', onWindowResize);
+
+            const instructions = document.getElementById('instructions');
+            if (isMobile) {
+                instructions.innerHTML = 'Analog Kiri: Gerak | Geser Kanan: Lihat | Tujuan: Kumpulkan 5 koin lalu ke pintu';
+                setupTouchControls();
+            } else {
+                instructions.innerHTML = 'WASD: Gerak | Mouse: Lihat | Kumpulkan 5 koin lalu ke pintu | ESC: Keluar';
+                setupDesktopControls();
+            }
+        }
+
+        function setupDesktopControls() {
+            const moveState = { forward: false, backward: false, left: false, right: false };
+
+            window.addEventListener('keydown', (event) => {
+                switch (event.code) {
+                    case 'KeyW':
+                        console.log('success');
+                        moveState.forward = true;
+                        break;
+                    case 'KeyS':
+                        console.log('success');
+                        moveState.backward = true;
+                        break;
+                    case 'KeyA':
+                        console.log('success');
+                        moveState.left = true;
+                        break;
+                    case 'KeyD':
+                        console.log('success');
+                        moveState.right = true;
+                        break;
+                }
+            });
+
+            window.addEventListener('keyup', (event) => {
+                switch (event.code) {
+                    case 'KeyW':
+                        moveState.forward = false;
+                        console.log('success');
+                        break;
+                    case 'KeyS':
+                        console.log('success');
+                        moveState.backward = false;
+                        break;
+                    case 'KeyA':
+                        console.log('success');
+                        moveState.left = false;
+                        break;
+                    case 'KeyD':
+                        console.log('success');
+                        moveState.right = false;
+                        break;
+                }
+            });
+
+            document.addEventListener('click', () => {
+                if (gameState.gameActive && !controls.isLocked) controls.lock();
+            });
+
+            gameState.updateMovement = () => {
+                if (!controls.isLocked) return;
+                
+                const player = controls.getObject();
+                const velocity = new THREE.Vector3();
+                const direction = new THREE.Vector3();
+                
+                camera.getWorldDirection(direction);
+                direction.y = 0;
+                direction.normalize();
+                
+                if (moveState.forward) velocity.add(direction);
+                if (moveState.backward) velocity.sub(direction);
+                if (moveState.left) velocity.add(new THREE.Vector3().crossVectors(camera.up, direction).normalize());
+                if (moveState.right) velocity.sub(new THREE.Vector3().crossVectors(camera.up, direction).normalize());
+
+                const newPosition = player.position.clone();
+                newPosition.add(velocity.multiplyScalar(0.09));
+                newPosition.y = 1.6;
+
+                if (!checkCollisions(newPosition)) {
+                    player.position.copy(newPosition);
+                }
+
+                checkCoinCollection();
+                checkDoorInteraction();
+            };
+        }
+
+        function setupTouchControls() {
+            const joystickZone = document.getElementById('joystick-zone');
+            joystickZone.style.display = 'block';
+
+            nipplejs
+                .create({
+                    zone: joystickZone,
+                    mode: 'static',
+                    position: { left: '50%', top: '50%' },
+                    color: 'white',
+                    size: 120,
+                })
+                .on('move', (evt, data) => {
+                    gameState.moveVector.set(data.vector.x, 0, data.vector.y).multiplyScalar(data.force);
+                })
+                .on('end', () => {
+                    gameState.moveVector.set(0, 0, 0);
+                });
+
+            const canvas = renderer.domElement;
+            canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+            canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+            canvas.addEventListener('touchend', onTouchEnd);
+
+            gameState.updateMovement = () => {
+                if (!gameState.gameActive) return;
+                
+                const player = controls.getObject();
+                const forward = new THREE.Vector3();
+                player.getWorldDirection(forward);
+                forward.y = 0;
+                forward.normalize();
+
+                const right = new THREE.Vector3().crossVectors(forward, player.up).normalize();
+
+                const moveDir = new THREE.Vector3();
+                const moveZ = forward.clone().multiplyScalar(gameState.moveVector.z);
+                const moveX = right.clone().multiplyScalar(gameState.moveVector.x);
+
+                moveDir.add(moveZ).add(moveX);
+
+                const newPosition = player.position.clone();
+                newPosition.add(moveDir.multiplyScalar(0.1));
+                newPosition.y = 1.6;
+
+                if (!checkCollisions(newPosition)) {
+                    player.position.copy(newPosition);
+                }
+
+                checkCoinCollection();
+                checkDoorInteraction();
+            };
+        }
+
+        function onTouchStart(event) {
+            event.preventDefault();
+            for (let i = 0; i < event.changedTouches.length; i++) {
+                const touch = event.changedTouches[i];
+                if (touch.clientX > window.innerWidth / 2 && gameState.touchLook.id === -1) {
+                    gameState.touchLook.id = touch.identifier;
+                    gameState.touchLook.lastX = touch.clientX;
+                    gameState.touchLook.lastY = touch.clientY;
+                    gameState.touchLook.startX = touch.clientX;
+                    gameState.touchLook.startY = touch.clientY;
+                    gameState.touchLook.startTime = performance.now();
+                    gameState.touchLook.active = true;
+                }
+            }
+        }
+
+        function onTouchMove(event) {
+            event.preventDefault();
+            if (!gameState.touchLook.active) return;
+            for (let i = 0; i < event.changedTouches.length; i++) {
+                const touch = event.changedTouches[i];
+                if (touch.identifier === gameState.touchLook.id) {
+                    const deltaX = touch.clientX - gameState.touchLook.lastX;
+                    const deltaY = touch.clientY - gameState.touchLook.lastY;
+                    gameState.touchLook.lastX = touch.clientX;
+                    gameState.touchLook.lastY = touch.clientY;
+
+                    camera.rotation.y -= deltaX * 0.005;
+                    camera.rotation.x -= deltaY * 0.005;
+                    camera.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, camera.rotation.x));
+                }
+            }
+        }
+
+        function onTouchEnd(event) {
+            for (let i = 0; i < event.changedTouches.length; i++) {
+                const touch = event.changedTouches[i];
+                if (touch.identifier === gameState.touchLook.id) {
+                    gameState.touchLook.id = -1;
+                    gameState.touchLook.active = false;
+                }
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function updateHUD() {
+            const pos = controls.getObject().position;
+            document.getElementById('hud').innerText = `Koordinat: X: ${pos.x.toFixed(2)} Y: ${pos.y.toFixed(2)} Z: ${pos.z.toFixed(2)}`;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            if (gameState.updateMovement) {
+                gameState.updateMovement();
+            }
+
+            // Rotate coins for visual effect
+            coins.forEach(coin => {
+                if (!coin.userData.collected) {
+                    coin.rotation.y += 0.02;
+                }
+            });
+
+            updateHUD();
+            drawMinimap();
+            renderer.render(scene, camera);
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            init();
+        });
+
+        // Add PointerLockControls
+        const script = document.createElement('script');
+        script.src = 'https://threejs.org/examples/js/controls/PointerLockControls.js';
+        document.head.appendChild(script);
+
+        // Fallback PointerLockControls if CDN fails
+        if (typeof THREE !== 'undefined') {
+            THREE.PointerLockControls = function (camera, domElement) {
+                const scope = this;
+                this.camera = camera;
+                this.domElement = domElement;
+                this.isLocked = false;
+
+                const changeEvent = { type: 'change' };
+                const lockEvent = { type: 'lock' };
+                const unlockEvent = { type: 'unlock' };
+
+                const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+                const PI_2 = Math.PI / 2;
+
+                function onMouseMove(event) {
+                    if (scope.isLocked === false) return;
+
+                    const movementX = event.movementX || event.mozMovementX || event.webkitMovementX || 0;
+                    const movementY = event.movementY || event.mozMovementY || event.webkitMovementY || 0;
+
+                    euler.setFromQuaternion(camera.quaternion);
+                    euler.y -= movementX * 0.002;
+                    euler.x -= movementY * 0.002;
+                    euler.x = Math.max(-PI_2, Math.min(PI_2, euler.x));
+                    camera.quaternion.setFromEuler(euler);
+                }
+
+                function onPointerlockChange() {
+                    if (scope.domElement.ownerDocument.pointerLockElement === scope.domElement) {
+                        scope.isLocked = true;
+                    } else {
+                        scope.isLocked = false;
+                    }
+                }
+
+                this.connect = function () {
+                    scope.domElement.ownerDocument.addEventListener('mousemove', onMouseMove, false);
+                    scope.domElement.ownerDocument.addEventListener('pointerlockchange', onPointerlockChange, false);
+                };
+
+                this.disconnect = function () {
+                    scope.domElement.ownerDocument.removeEventListener('mousemove', onMouseMove, false);
+                    scope.domElement.ownerDocument.removeEventListener('pointerlockchange', onPointerlockChange, false);
+                };
+
+                this.getObject = function () {
+                    return camera;
+                };
+
+                this.lock = function () {
+                    scope.domElement.requestPointerLock();
+                };
+
+                this.connect();
+            };
+        }
+    </script>
+</body>
+</html>
+
+<!--<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>3D Maze Game</title><script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/nipplejs/0.9.0/nipplejs.min.js"></script><style>body{margin:0;padding:0;overflow:hidden;font-family:Arial,sans-serif;background:#000;cursor:crosshair}#hud{position:fixed;top:10px;left:10px;color:#fff;font-weight:700;z-index:1000;background:rgba(0,0,0,.5);padding:10px;border-radius:5px}#coin-counter{position:fixed;top:10px;right:10px;color:gold;font-weight:700;font-size:20px;z-index:1000;background:rgba(0,0,0,.5);padding:10px;border-radius:5px}#instructions{position:fixed;bottom:10px;left:10px;color:#fff;font-weight:700;z-index:1000;background:rgba(0,0,0,.7);padding:10px;border-radius:5px}#crosshair{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:1000;pointer-events:none}.crosshair-line{position:absolute;background:#fff;opacity:.8}.crosshair-horizontal{width:20px;height:2px;left:-10px;top:-1px}.crosshair-vertical{width:2px;height:20px;left:-1px;top:-10px}.crosshair-center{width:4px;height:4px;left:-2px;top:-2px;border-radius:2px}#joystick-zone{position:fixed;bottom:50px;left:50px;width:120px;height:120px;z-index:1000;display:none}#canvas-container{position:relative;width:100vw;height:100vh}#notification{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(255,0,0,.9);color:#fff;padding:20px;border-radius:10px;font-size:18px;font-weight:700;z-index:2000;display:none}</style></head><body><div id="hud">Koordinat: X: 0.00 Y: 0.00 Z: 0.00</div><div id="coin-counter">Koin: 0/5</div><div id="instructions"></div><div id="notification">Kumpulkan 5 koin terlebih dahulu!</div><div id="crosshair"><div class="crosshair-line crosshair-horizontal"></div><div class="crosshair-line crosshair-vertical"></div><div class="crosshair-line crosshair-center"></div></div><div id="joystick-zone"></div><div id="canvas-container"></div><script>let scene,camera,renderer,controls;const isMobile="ontouchstart" in window;let walls=[],coins=[],door,coinsCollected=0;let gameState={isMobile:isMobile,gameActive:true,loadingComplete:false,moveVector:new THREE.Vector3(),touchLook:{active:false,id:-1,lastX:0,lastY:0,startX:0,startY:0,startTime:0}};const mazeLayout=[[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],[1,0,0,0,0,1,0,0,0,0,0,1,0,0,0,1],[1,0,0,1,0,0,1,0,1,1,1,0,0,1,0,1,'C',1],[1,0,0,1,'C',0,0,0,0,0,0,0,0,1,0,0,1],[1,0,'C',1,1,1,1,0,0,1,1,1,1,0,0,1,0,1],[1,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,1],[1,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,1],[1,1,1,1,0,0,1,1,1,1,0,0,1,1,1,1,0,0,1],[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],[1,0,0,1,1,1,0,0,1,1,1,0,0,1,1,1,'C',1],[1,0,0,0,0,1,0,0,0,0,0,1,0,0,0,1],[1,0,0,0,0,1,0,0,0,0,0,1,0,0,0,1],[1,1,1,1,0,0,1,1,1,'C',1,1,1,0,0,1,1,1],[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],[1,0,'C',1,1,1,1,1,1,1,1,1,1,1,0,0,1],[1,0,0,0,0,0,0,0,0,0,'C',0,0,0,'D',1],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]];function init(){scene=new THREE.Scene();scene.background=new THREE.Color(0x87ceeb);camera=new THREE.PerspectiveCamera(75,window.innerWidth/window.innerHeight,.1,1e3);camera.rotation.order="YXZ";camera.position.set(10,1.6,10);renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(window.innerWidth,window.innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;document.getElementById("canvas-container").appendChild(renderer.domElement);if(!isMobile){controls=new THREE.PointerLockControls(camera,document.body);scene.add(controls.getObject())}else{controls={getObject:()=>camera}}setupLighting();createMaze();setupEventListeners();animate()}function setupLighting(){const ambientLight=new THREE.AmbientLight(0x404040,.7);scene.add(ambientLight);const directionalLight=new THREE.DirectionalLight(0xffffff,1.2);directionalLight.position.set(0,30,0);directionalLight.castShadow=true;directionalLight.shadow.mapSize.width=1024;directionalLight.shadow.mapSize.height=1024;directionalLight.shadow.camera.near=.1;directionalLight.shadow.camera.far=50;directionalLight.shadow.camera.left=-20;directionalLight.shadow.camera.right=20;directionalLight.shadow.camera.top=20;directionalLight.shadow.camera.bottom=-20;scene.add(directionalLight)}function createMaze(){const t=new THREE.TextureLoader(),wallTexture=t.load("assets/wall.jpg",void 0,void 0,()=>{console.warn("Failed to load wall texture, using default material")}),coinTexture=t.load("assets/Coin.png",void 0,void 0,()=>{console.warn("Failed to load coin texture, using default material")}),doorTexture=t.load("assets/door.png",void 0,void 0,()=>{console.warn("Failed to load door texture, using default material")}),wallMaterial=new THREE.MeshLambertMaterial({map:wallTexture,color:0xcccccc}),groundTexture=t.load("assets/ground.jpg",void 0,void 0,()=>{console.warn("Failed to load ground texture, using default color")});groundTexture.wrapS=THREE.RepeatWrapping;groundTexture.wrapT=THREE.RepeatWrapping;groundTexture.repeat.set(mazeLayout[0].length,mazeLayout.length);const floorGeometry=new THREE.PlaneGeometry(3*mazeLayout[0].length,3*mazeLayout.length),floorMaterial=new THREE.MeshLambertMaterial({map:groundTexture}),floor=new THREE.Mesh(floorGeometry,floorMaterial);floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);const roofTexture=t.load("assets/roof.jpg",void 0,void 0,()=>{console.warn("Failed to load roof texture, using default color")});roofTexture.wrapS=THREE.RepeatWrapping;roofTexture.wrapT=THREE.RepeatWrapping;roofTexture.repeat.set(mazeLayout[0].length,mazeLayout.length);const roofGeometry=new THREE.PlaneGeometry(3*mazeLayout[0].length,3*mazeLayout.length),roofMaterial=new THREE.MeshLambertMaterial({map:roofTexture,side:THREE.DoubleSide}),roof=new THREE.Mesh(roofGeometry,roofMaterial);roof.rotation.x=Math.PI/2;roof.position.y=3;scene.add(roof);for(let r=0;r<mazeLayout.length;r++){for(let c=0;c<mazeLayout[r].length;c++){const x=2*c-mazeLayout[0].length+1,z=2*r-mazeLayout.length+1,v=mazeLayout[r][c];if(v===1){const g=new THREE.BoxGeometry(2,3,2),w=new THREE.Mesh(g,wallMaterial);w.position.set(x,1.5,z);w.castShadow=true;w.receiveShadow=true;scene.add(w);walls.push(w)}else if(v==='C'){const coinRadius=.25,coinHeight=.08,g=new THREE.CylinderGeometry(coinRadius,coinRadius,coinHeight,16),m=[new THREE.MeshLambertMaterial({map:coinTexture,transparent:true,color:0xffff00}),new THREE.MeshLambertMaterial({color:0xffd700}),new THREE.MeshLambertMaterial({map:coinTexture,transparent:true,color:0xffff00})],coin=new THREE.Mesh(g,[m[1],m[0],m[2]]);coin.position.set(x,1,z);coin.rotation.x=Math.PI/2;coin.userData={type:"coin",collected:false};scene.add(coin);coins.push(coin)}else if(v==='D'){const dw=1.5,dh=2.5,dd=.15,g=new THREE.BoxGeometry(dw,dh,dd),m=[new THREE.MeshLambertMaterial({color:0x888888}),new THREE.MeshLambertMaterial({color:0x888888}),new THREE.MeshLambertMaterial({color:0x888888}),new THREE.MeshLambertMaterial({color:0x888888}),new THREE.MeshLambertMaterial({map:doorTexture,transparent:true}),new THREE.MeshLambertMaterial({map:doorTexture,transparent:true})];door=new THREE.Mesh(g,m);door.position.set(x,dh/2,z);door.userData={type:"door"};scene.add(door)}}}}function checkCollisions(p){const playerBox=new THREE.Box3().setFromCenterAndSize(p,new THREE.Vector3(.4,1.8,.4));for(let w of walls){const b=new THREE.Box3().setFromObject(w);if(playerBox.intersectsBox(b))return true}return false}function checkCoinCollection(){const P=controls.getObject().position;coins.forEach(c=>{if(!c.userData.collected){const d=P.distanceTo(c.position);if(d<1){c.userData.collected=true;scene.remove(c);coinsCollected++;updateCoinCounter()}}})}function checkDoorInteraction(){if(!door)return;const P=controls.getObject().position,d=P.distanceTo(door.position);if(d<2){if(coinsCollected>=5){window.location.href="index1.html"}else{showNotification();setTimeout(()=>{window.location.reload()},2e3)}}}function updateCoinCounter(){document.getElementById("coin-counter").innerText=`Koin: ${coinsCollected}/5`}function showNotification(){const n=document.getElementById("notification");n.style.display="block";setTimeout(()=>{n.style.display="none"},2e3)}function setupEventListeners(){window.addEventListener("resize",onWindowResize);const i=document.getElementById("instructions");if(isMobile){i.innerHTML="Analog Kiri: Gerak | Geser Kanan: Lihat | Tujuan: Kumpulkan 5 koin lalu ke pintu";setupTouchControls()}else{i.innerHTML="WASD: Gerak | Mouse: Lihat | Kumpulkan 5 koin lalu ke pintu | ESC: Keluar";setupDesktopControls()}}function setupDesktopControls(){const m={forward:false,backward:false,left:false,right:false};window.addEventListener("keydown",e=>{switch(e.code){case"KeyW":m.forward=true;break;case"KeyS":m.backward=true;break;case"KeyA":m.left=true;break;case"KeyD":m.right=true;break}});window.addEventListener("keyup",e=>{switch(e.code){case"KeyW":m.forward=false;break;case"KeyS":m.backward=false;break;case"KeyA":m.left=false;break;case"KeyD":m.right=false;break}});document.addEventListener("click",()=>{if(gameState.gameActive&&!controls.isLocked)controls.lock()});gameState.updateMovement=()=>{if(!controls.isLocked)return;const player=controls.getObject(),velocity=new THREE.Vector3(),dir=new THREE.Vector3();camera.getWorldDirection(dir);dir.y=0;dir.normalize();if(m.forward)velocity.add(dir);if(m.backward)velocity.sub(dir);if(m.left)velocity.add(new THREE.Vector3().crossVectors(camera.up,dir).normalize());if(m.right)velocity.sub(new THREE.Vector3().crossVectors(camera.up,dir).normalize());const np=player.position.clone();np.add(velocity.multiplyScalar(.09));np.y=1.6;if(!checkCollisions(np))player.position.copy(np);checkCoinCollection();checkDoorInteraction()}}function setupTouchControls(){const j=document.getElementById("joystick-zone");j.style.display="block";nipplejs.create({zone:j,mode:"static",position:{left:"50%",top:"50%"},color:"white",size:120}).on("move",(e,d)=>{gameState.moveVector.set(d.vector.x,0,d.vector.y).multiplyScalar(d.force)}).on("end",()=>{gameState.moveVector.set(0,0,0)});const cvs=renderer.domElement;cvs.addEventListener("touchstart",onTouchStart,{passive:false});cvs.addEventListener("touchmove",onTouchMove,{passive:false});cvs.addEventListener("touchend",onTouchEnd);gameState.updateMovement=()=>{if(!gameState.gameActive)return;const player=controls.getObject(),forward=new THREE.Vector3();player.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,player.up).normalize(),moveDir=new THREE.Vector3(),moveZ=forward.clone().multiplyScalar(gameState.moveVector.z),moveX=right.clone().multiplyScalar(gameState.moveVector.x);moveDir.add(moveZ).add(moveX);const np=player.position.clone();np.add(moveDir.multiplyScalar(.1));np.y=1.6;if(!checkCollisions(np))player.position.copy(np);checkCoinCollection();checkDoorInteraction()}}function onTouchStart(e){e.preventDefault();for(let i=0;i<e.changedTouches.length;i++){const t=e.changedTouches[i];if(t.clientX>window.innerWidth/2&&gameState.touchLook.id===-1){gameState.touchLook.id=t.identifier;gameState.touchLook.lastX=t.clientX;gameState.touchLook.lastY=t.clientY;gameState.touchLook.startX=t.clientX;gameState.touchLook.startY=t.clientY;gameState.touchLook.startTime=performance.now();gameState.touchLook.active=true}}}function onTouchMove(e){e.preventDefault();if(!gameState.touchLook.active)return;for(let i=0;i<e.changedTouches.length;i++){const t=e.changedTouches[i];if(t.identifier===gameState.touchLook.id){const dx=t.clientX-gameState.touchLook.lastX,dy=t.clientY-gameState.touchLook.lastY;gameState.touchLook.lastX=t.clientX;gameState.touchLook.lastY=t.clientY;camera.rotation.y-=dx*.005;camera.rotation.x-=dy*.005;camera.rotation.x=Math.max(-Math.PI/2,Math.min(Math.PI/2,camera.rotation.x))}}}function onTouchEnd(e){for(let i=0;i<e.changedTouches.length;i++){const t=e.changedTouches[i];if(t.identifier===gameState.touchLook.id){gameState.touchLook.id=-1;gameState.touchLook.active=false}}}function onWindowResize(){camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();renderer.setSize(window.innerWidth,window.innerHeight)}function updateHUD(){const p=controls.getObject().position;document.getElementById("hud").innerText=`Koordinat: X: ${p.x.toFixed(2)} Y: ${p.y.toFixed(2)} Z: ${p.z.toFixed(2)}`}function animate(){requestAnimationFrame(animate);if(gameState.updateMovement)gameState.updateMovement();coins.forEach(c=>{if(!c.userData.collected)c.rotation.y+=.02});updateHUD();renderer.render(scene,camera)}document.addEventListener("DOMContentLoaded",function(){init()});const script=document.createElement("script");script.src="https://threejs.org/examples/js/controls/PointerLockControls.js";document.head.appendChild(script);if(typeof THREE!=='undefined'){THREE.PointerLockControls=function(camera,domElement){const scope=this;this.camera=camera;this.domElement=domElement;this.isLocked=false;const euler=new THREE.Euler(0,0,0,'YXZ'),PI_2=Math.PI/2;function onMouseMove(event){if(scope.isLocked===false)return;const movementX=event.movementX||event.mozMovementX||event.webkitMovementX||0,movementY=event.movementY||event.mozMovementY||event.webkitMovementY||0;euler.setFromQuaternion(camera.quaternion);euler.y-=movementX*.002;euler.x-=movementY*.002;euler.x=Math.max(-PI_2,Math.min(PI_2,euler.x));camera.quaternion.setFromEuler(euler)}function onPointerlockChange(){if(scope.domElement.ownerDocument.pointerLockElement===scope.domElement){scope.isLocked=true}else{scope.isLocked=false}}this.connect=function(){scope.domElement.ownerDocument.addEventListener('mousemove',onMouseMove,false);scope.domElement.ownerDocument.addEventListener('pointerlockchange',onPointerlockChange,false)};this.disconnect=function(){scope.domElement.ownerDocument.removeEventListener('mousemove',onMouseMove,false);scope.domElement.ownerDocument.removeEventListener('pointerlockchange',onPointerlockChange,false)};this.getObject=function(){return camera};this.lock=function(){scope.domElement.requestPointerLock()};this.connect()}};</script></body></html>-->

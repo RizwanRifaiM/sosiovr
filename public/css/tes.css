@@ -1,0 +1,26 @@
+/**
+ * Perbaikan lapisan UI Networked-Aframe TANPA npm run build.
+ * Pastikan halaman memuat file ini SETELAH aframe + sebelum atau sesudah ui.js (CSS tidak bergantung urutan).
+ * Browser perlu mendukung :has() (Chrome 105+, Safari 15.4+, Firefox 121+).
+ */
+
+/* Scene di bawah UI */
+a-scene {
+  z-index: 1;
+  position: relative;
+}
+
+/**
+ * ui.js menambahkan satu <div> ke body berisi .naf-centered-fullscreen (layar Enter / Settings).
+ * Tanpa z-index tinggi, kanvas WebGL menutupi form pilih avatar.
+ */
+body > div:has(.naf-centered-fullscreen) {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483000 !important;
+  pointer-events: none !important;
+}
+
+body > div:has(.naf-centered-fullscreen) .naf-centered-fullscreen {
+  pointer-events: auto !important;
+}
